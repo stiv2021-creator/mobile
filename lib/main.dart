@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -23,8 +25,8 @@ import 'features/operaciones/ventas/views/ventas_view.dart';
 // Proveedores
 import 'features/Proveedores/views/proveedores_view.dart';
 
-// Órdenes de Pedido
-import 'features/Ordenes_de_pedido/views/ordenes_pedido_view.dart';
+// Remisiones (antes "Órdenes de pedido")
+import 'features/operaciones/remisiones/views/remisiones_view.dart';
 
 // ==========================================
 
@@ -95,23 +97,36 @@ class EslabonApp extends StatelessWidget {
       theme: ThemeData(
         brightness: Brightness.light,
         scaffoldBackgroundColor: const Color(0xFFF8F9FA),
-        fontFamily: 'Montserrat',
+        // Montserrat, la misma fuente de la web
+        textTheme: GoogleFonts.montserratTextTheme(ThemeData(brightness: Brightness.light).textTheme),
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color(0xFFC9A227),
           brightness: Brightness.light,
         ),
+        snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
       ),
 
       // Tema Oscuro
       darkTheme: ThemeData(
         brightness: Brightness.dark,
         scaffoldBackgroundColor: const Color(0xFF121212),
-        fontFamily: 'Montserrat',
+        // Montserrat, la misma fuente de la web
+        textTheme: GoogleFonts.montserratTextTheme(ThemeData(brightness: Brightness.dark).textTheme),
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color(0xFFC9A227),
           brightness: Brightness.dark,
         ),
+        snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
       ),
+
+      // Español (calendarios, botones del sistema, etc.)
+      locale: const Locale('es'),
+      supportedLocales: const [Locale('es'), Locale('en')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
 
       // 4. Definimos el Login como la pantalla inicial obligatoria
       initialRoute: '/login',
@@ -131,7 +146,7 @@ class EslabonApp extends StatelessWidget {
         // NUEVAS RUTAS
         // ==========================================
         '/proveedores': (context) => const ProveedoresView(),
-        '/ordenes_pedido': (context) => const OrdenesPedidoView(),
+        '/remisiones': (context) => const RemisionesView(),
         // ==========================================
       },
     );

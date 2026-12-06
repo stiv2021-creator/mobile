@@ -5,10 +5,13 @@ publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: ">=3.13.4 <4.0.0"
+  sdk: ">=3.13.2 <4.0.0"
 
 dependencies:
   flutter:
+    sdk: flutter
+  # Calendarios y textos del sistema en español
+  flutter_localizations:
     sdk: flutter
   provider: ^6.1.2
   shared_preferences: ^2.2.2
