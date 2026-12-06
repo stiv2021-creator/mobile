@@ -1,95 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
 
-// ============================================================
-// COLORES GENERALES DEL MÓDULO (LIGADOS A LA PALETA COMPARTIDA)
-// ============================================================
-const Color kGoldLight = Color(0xFFD4AF37);
-const Color kGoldDark = Color(0xFFE5B800);
-const Color kDarkBackground = Color(0xFF101010);
-const Color kDarkCard = Color(0xFF1E1E1E);
-const Color kDarkInput = Color(0xFF292929);
-const Color kDarkBorder = Color(0xFF383838);
-const Color kLightBackground = Color(0xFFF7F7F7);
-const Color kLightCard = Color(0xFFFFFFFF);
-const Color kLightInput = Color(0xFFF1F1F1);
-const Color kLightBorder = Color(0xFFE2E2E2);
-const Color kBlueColor = Color(0xFF4A90E2);
-const Color kRedColor = Color(0xFFDC3545);
-const Color kSuccessColor = Color(0xFF28A745);
+import '../../../../core/datos/taller_datos.dart';
+import '../../../../core/datos/taller_modelos.dart';
+import '../../../../core/tema/eslabon_tema.dart';
+import '../../../../core/widgets/es_widgets.dart';
 
-// ============================================================
-// MODELO REGISTRO DIARIO
-// ============================================================
-class RegistroDiario {
-  String id;
-  String ordenProduccionId;
-  String operarioNombre;
-  String procesoNombre;
-  int cantidadUnidades;
-  DateTime fecha;
-  String observaciones;
-  String estado; // 'COMPLETADO', 'EN PROCESO', 'CANCELADO'
-
-  RegistroDiario({
-    required this.id,
-    required this.ordenProduccionId,
-    required this.operarioNombre,
-    required this.procesoNombre,
-    required this.cantidadUnidades,
-    required this.fecha,
-    this.observaciones = '',
-    this.estado = 'COMPLETADO',
-  });
-}
-
-// ============================================================
-// COMPONENTE HOVER ACTION BUTTON
-// ============================================================
-class _HoverActionButton extends StatefulWidget {
-  final IconData icon;
-  final Color doradoColor;
-  final VoidCallback onTap;
-  const _HoverActionButton({
-    required this.icon,
-    required this.doradoColor,
-    required this.onTap,
-  });
-  @override
-  State<_HoverActionButton> createState() => _HoverActionButtonState();
-}
-
-class _HoverActionButtonState extends State<_HoverActionButton> {
-  bool _isHovered = false;
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      onEnter: (_) => setState(() => _isHovered = true),
-      onExit: (_) => setState(() => _isHovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.all(6),
-          decoration: BoxDecoration(
-            color: _isHovered
-                ? widget.doradoColor.withValues(alpha: 0.15)
-                : Colors.transparent,
-            shape: BoxShape.circle,
-          ),
-          child: Icon(
-            widget.icon,
-            size: 18,
-            color: widget.doradoColor,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ============================================================
-// REGISTRO DIARIO VIEW (CLASE PRINCIPAL)
-// ============================================================
+/// Registro diario (módulo de Camilo): historial de lo que reporta cada operario en su
+/// jornada. En la app móvil no se crean registros: se consultan, se corrigen y se eliminan.
+/// Cada cambio se refleja en la tarea y en la producción (Producción se actualiza sola).
 class RegistroDiarioView extends StatefulWidget {
   const RegistroDiarioView({super.key});
 
@@ -98,1123 +18,533 @@ class RegistroDiarioView extends StatefulWidget {
 }
 
 class _RegistroDiarioViewState extends State<RegistroDiarioView> {
-  final List<RegistroDiario> _registros = [
-    RegistroDiario(
-      id: 'REG-001',
-      ordenProduccionId: 'OP-2026-01',
-      operarioNombre: 'María Rodríguez',
-      procesoNombre: 'Ensamble de Mangas',
-      cantidadUnidades: 150,
-      fecha: DateTime.now(),
-      observaciones: 'Sin novedades',
-      estado: 'COMPLETADO',
-    ),
-    RegistroDiario(
-      id: 'REG-002',
-      ordenProduccionId: 'OP-2026-02',
-      operarioNombre: 'Carlos Pérez',
-      procesoNombre: 'Fileteado de Cuello',
-      cantidadUnidades: 95,
-      fecha: DateTime.now().subtract(const Duration(days: 1)),
-      observaciones: 'Falta insumo de hilo al final de la jornada',
-      estado: 'EN PROCESO',
-    ),
-  ];
-
+  final _datos = TallerDatos.instancia;
+  static const _periodos = ['Hoy', 'Últimos 7 días', 'Todos'];
+  String _periodo = 'Últimos 7 días';
   String _busqueda = '';
 
-  List<RegistroDiario> get _registrosFiltrados {
-    if (_busqueda.trim().isEmpty) {
-      return _registros;
-    }
-    final texto = _busqueda.toLowerCase().trim();
-    return _registros.where((reg) {
-      return reg.id.toLowerCase().contains(texto) ||
-          reg.ordenProduccionId.toLowerCase().contains(texto) ||
-          reg.operarioNombre.toLowerCase().contains(texto) ||
-          reg.procesoNombre.toLowerCase().contains(texto) ||
-          reg.observaciones.toLowerCase().contains(texto);
+  static DateTime _soloDia(DateTime f) => DateTime(f.year, f.month, f.day);
+
+  bool _enPeriodo(RegistroDiario r) {
+    final hoy = _soloDia(DateTime.now());
+    final d = _soloDia(r.fecha);
+    return switch (_periodo) {
+      'Hoy' => d == hoy,
+      'Últimos 7 días' => !d.isBefore(hoy.subtract(const Duration(days: 6))),
+      _ => true,
+    };
+  }
+
+  List<RegistroDiario> get _filtrados {
+    final q = _busqueda.trim().toLowerCase();
+    return _datos.registros.where((r) {
+      if (!_enPeriodo(r)) return false;
+      if (q.isEmpty) return true;
+      return [r.id, r.empleado, r.idProduccion, r.idRemision, r.prenda, r.talla, r.paso,
+              r.maquina, r.pieza, r.motivoDefecto ?? '']
+          .any((v) => v.toLowerCase().contains(q));
     }).toList();
+  }
+
+  String _tituloDia(DateTime f) {
+    final hoy = _soloDia(DateTime.now());
+    final d = _soloDia(f);
+    if (d == hoy) return 'Hoy';
+    if (d == hoy.subtract(const Duration(days: 1))) return 'Ayer';
+    return fechaCorta(isoFecha(d));
   }
 
   @override
   Widget build(BuildContext context) {
-    // Detección automática del brillo del tema (Light / Dark Mode)
-    final bool isDarkMode = Theme.of(context).brightness == Brightness.dark;
-
-    final backgroundColor = isDarkMode ? kDarkBackground : kLightBackground;
-    final cardColor = isDarkMode ? kDarkCard : kLightCard;
-    final textColor = isDarkMode ? Colors.white : Colors.black87;
-    final subTextColor = isDarkMode ? Colors.grey[400]! : Colors.grey[600]!;
-    final doradoColor = kGoldLight;
-    final searchBgColor = isDarkMode ? kDarkInput : kLightInput;
-    final circleBackgroundColor = isDarkMode
-        ? doradoColor.withValues(alpha: 0.08)
-        : doradoColor.withValues(alpha: 0.05);
-
+    final t = EsTema.of(context);
     return Scaffold(
-      backgroundColor: backgroundColor,
+      backgroundColor: t.bg,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // ENCABEZADO SUPERIOR
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        child: ListenableBuilder(
+          listenable: _datos,
+          builder: (context, _) {
+            final lista = _filtrados;
+            final hoy = _soloDia(DateTime.now());
+            final deHoy = _datos.registros.where((r) => _soloDia(r.fecha) == hoy);
+            final terminadasHoy = deHoy.fold<int>(0, (s, r) => s + r.cantidad);
+            final defectuosasHoy = deHoy.fold<int>(0, (s, r) => s + r.cantidadDefectuosa);
+            final porReportar =
+                _datos.tareasAbiertas.fold<int>(0, (s, a) => s + a.cantidadPendiente);
+
+            // Agrupar por día
+            final grupos = <String, List<RegistroDiario>>{};
+            for (final r in lista) {
+              grupos.putIfAbsent(_tituloDia(r.fecha), () => []).add(r);
+            }
+
+            return CustomScrollView(
+              slivers: [
+                const SliverPadding(
+                  padding: EdgeInsets.fromLTRB(EsMedida.margen, 16, EsMedida.margen, 14),
+                  sliver: SliverToBoxAdapter(
+                    child: EsEncabezado(
+                      titulo: 'Registro diario',
+                      subtitulo: 'Historial de lo que reporta cada operario en su jornada. Toca un registro para corregirlo.',
+                    ),
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: EsFilaKpis(kpis: [
+                    EsKpi(etiqueta: 'Reportes hoy', valor: '${deHoy.length}', color: EsColor.gold),
+                    EsKpi(etiqueta: 'Terminadas hoy', valor: '$terminadasHoy', color: EsColor.success),
+                    EsKpi(etiqueta: 'Defectuosas hoy', valor: '$defectuosasHoy', color: EsColor.danger),
+                    EsKpi(
+                      etiqueta: 'Por reportar',
+                      valor: '$porReportar',
+                      color: EsColor.warning,
+                      nota: '${_datos.tareasAbiertas.length} tareas abiertas',
+                    ),
+                  ]),
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(EsMedida.margen, 14, EsMedida.margen, 12),
+                  sliver: SliverToBoxAdapter(
+                    child: EsBuscador(
+                      hint: 'Buscar operario, producción, prenda...',
+                      onChanged: (v) => setState(() => _busqueda = v),
+                    ),
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: EsFiltros(
+                    opciones: _periodos,
+                    seleccion: _periodo,
+                    onCambiar: (v) => setState(() => _periodo = v),
+                  ),
+                ),
+                const SliverToBoxAdapter(child: SizedBox(height: 8)),
+                if (lista.isEmpty)
+                  SliverToBoxAdapter(
+                    child: EsVacio(
+                      texto: _periodo == 'Hoy'
+                          ? 'Hoy todavía no hay reportes.'
+                          : 'No hay registros que coincidan con la búsqueda.',
+                      icono: Icons.assignment_outlined,
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(EsMedida.margen, 0, EsMedida.margen, 24),
+                    sliver: SliverList.list(
+                      children: [
+                        for (final g in grupos.entries) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(top: 14, bottom: 8),
+                            child: EsTituloSeccion(
+                              g.key,
+                              derecha: Text(
+                                '${g.value.fold<int>(0, (s, r) => s + r.cantidad)} terminadas',
+                                style: EsTexto.pequeno(t.subtle),
+                              ),
+                            ),
+                          ),
+                          for (final r in g.value) ...[
+                            _TarjetaRegistro(r: r, onTap: () => _verRegistro(context, r)),
+                            const SizedBox(height: 10),
+                          ],
+                        ],
+                      ],
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  // ---------- Detalle de un registro ----------
+  void _verRegistro(BuildContext context, RegistroDiario r) {
+    final editable = _datos.sePuedeModificar(r);
+    mostrarHoja<void>(
+      context,
+      titulo: 'Registro ${r.id}',
+      subtitulo: fechaHora(r.fecha),
+      icono: Icons.assignment_turned_in_outlined,
+      contenido: (ctx, _) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                EsIdBadge(r.idProduccion),
+                const SizedBox(width: 6),
+                EsIdBadge(r.idRemision, color: EsColor.info),
+              ],
+            ),
+            const SizedBox(height: 14),
+            EsCuadriculaDatos(datos: [
+              EsDato(etiqueta: 'Operario', valor: r.empleado),
+              EsDato(etiqueta: 'Máquina', valor: r.maquina),
+              EsDato(etiqueta: 'Proceso', valor: r.paso),
+              EsDato(etiqueta: 'Prenda y talla', valor: '${r.prenda} ${r.talla}'),
+              EsDato(etiqueta: 'Pieza', valor: r.pieza),
+              EsDato(etiqueta: 'Pendiente en la tarea', valor: '${r.asignacion.cantidadPendiente}'),
+              EsDato(etiqueta: 'Terminadas', valor: '${r.cantidad}', colorValor: EsColor.success),
+              EsDato(
+                  etiqueta: 'Defectuosas',
+                  valor: '${r.cantidadDefectuosa}',
+                  colorValor: r.cantidadDefectuosa > 0 ? EsColor.danger : null),
+            ]),
+            if (r.motivoDefecto != null) ...[
+              const SizedBox(height: 12),
+              EsAviso(
+                texto: 'Motivo del defecto: ${r.motivoDefecto}',
+                color: EsColor.danger,
+                icono: Icons.report_problem_outlined,
+              ),
+            ],
+            if (!editable) ...[
+              const SizedBox(height: 12),
+              EsAviso(
+                texto: 'La producción ${r.idProduccion} ya no está en curso: este registro no se puede corregir ni eliminar.',
+              ),
+            ],
+          ],
+        );
+      },
+      pie: editable
+          ? (ctx, _) => Row(
                 children: [
-                  Column(
+                  Expanded(
+                    child: EsBotonBorde(
+                      texto: 'Eliminar',
+                      icono: Icons.delete_outline_rounded,
+                      color: EsColor.danger,
+                      onPressed: () async {
+                        final ok = await confirmar(
+                          ctx,
+                          titulo: '¿Eliminar el registro?',
+                          mensaje:
+                              'Se restan ${r.cantidad} terminadas y ${r.cantidadDefectuosa} defectuosas de la tarea. Esta acción no se puede deshacer.',
+                          textoConfirmar: 'Sí, eliminar',
+                          color: EsColor.danger,
+                          icono: Icons.delete_outline_rounded,
+                        );
+                        if (!ok || !ctx.mounted) return;
+                        try {
+                          _datos.eliminarRegistro(r);
+                          Navigator.pop(ctx);
+                          avisar(context, 'Registro ${r.id} eliminado.');
+                        } on ErrorTaller catch (e) {
+                          avisar(ctx, e.mensaje, tipo: EsTipoAviso.error);
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: EsBotonPrincipal(
+                      texto: 'Corregir',
+                      icono: Icons.edit_outlined,
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _abrirReporte(context, corregir: r);
+                      },
+                    ),
+                  ),
+                ],
+              )
+          : null,
+    );
+  }
+
+  // ---------- Reportar avance / corregir ----------
+  void _abrirReporte(BuildContext context, {RegistroDiario? corregir}) {
+    final tareas = _datos.tareasAbiertas;
+    if (corregir == null && tareas.isEmpty) {
+      avisar(context, 'No hay tareas abiertas: todas las producciones en curso están reportadas.',
+          tipo: EsTipoAviso.info);
+      return;
+    }
+    Asignacion? tarea = corregir?.asignacion;
+    final cTerminadas = TextEditingController(text: corregir == null ? '' : '${corregir.cantidad}');
+    final cDefectuosas =
+        TextEditingController(text: corregir == null ? '' : '${corregir.cantidadDefectuosa}');
+    final cMotivo = TextEditingController(text: corregir?.motivoDefecto ?? '');
+    String? error;
+    bool intento = false;
+
+    int n(TextEditingController c) => int.tryParse(c.text.trim()) ?? 0;
+
+    String? validar() {
+      if (tarea == null) return 'Elige la tarea que vas a reportar.';
+      return _datos.validarReporte(tarea!, n(cTerminadas), n(cDefectuosas), anterior: corregir);
+    }
+
+    mostrarHoja<void>(
+      context,
+      titulo: corregir == null ? 'Reportar avance' : 'Corregir ${corregir.id}',
+      subtitulo: corregir == null
+          ? 'Lo que el operario terminó en su jornada'
+          : 'Cambia las cantidades del reporte',
+      icono: Icons.playlist_add_check_rounded,
+      contenido: (ctx, refrescar) {
+        final t = EsTema.of(ctx);
+        void cambio() {
+          if (intento) refrescar(() => error = validar());
+        }
+
+        final disponible = tarea == null
+            ? 0
+            : tarea!.cantidadPendiente +
+                (corregir == null ? 0 : corregir.cantidad + corregir.cantidadDefectuosa);
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const EsEtiquetaCampo('Tarea *'),
+            if (corregir != null)
+              _ResumenTarea(a: corregir.asignacion)
+            else
+              DropdownButtonFormField<Asignacion>(
+                initialValue: tarea,
+                isExpanded: true,
+                itemHeight: null,
+                menuMaxHeight: 420,
+                dropdownColor: t.cardBg,
+                borderRadius: BorderRadius.circular(EsMedida.radioCard),
+                decoration: esDecoracionCampo(ctx,
+                    hint: 'Elige operario y tarea',
+                    icono: Icons.engineering_outlined,
+                    error: intento && tarea == null ? 'Elige la tarea que vas a reportar.' : null),
+                selectedItemBuilder: (_) => [
+                  for (final a in tareas)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('${a.empleado.nombre} · ${a.paso.nombre}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: EsTexto.cuerpo(t.fg)),
+                    ),
+                ],
+                items: [
+                  for (final a in tareas)
+                    DropdownMenuItem(
+                      value: a,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: _ResumenTarea(a: a, compacto: true),
+                      ),
+                    ),
+                ],
+                onChanged: (a) => refrescar(() {
+                  tarea = a;
+                  if (intento) error = validar();
+                }),
+              ),
+            const SizedBox(height: 16),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Registro Diario',
-                        style: TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.bold,
-                          color: textColor,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${_registrosFiltrados.length} de ${_registros.length} registros',
-                        style: TextStyle(fontSize: 12, color: subTextColor),
+                      const EsEtiquetaCampo('Terminadas *'),
+                      TextField(
+                        controller: cTerminadas,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
+                        style: EsTexto.cuerpoFuerte(t.fg).copyWith(fontSize: 15),
+                        onChanged: (_) => cambio(),
+                        decoration: esDecoracionCampo(ctx, hint: '0', icono: Icons.check_circle_outline_rounded),
                       ),
                     ],
                   ),
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: doradoColor,
-                      foregroundColor: Colors.black,
-                      elevation: 0,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    onPressed: () {
-                      _mostrarModalAgregar(
-                        context,
-                        isDarkMode,
-                        doradoColor,
-                        (nuevoRegistro) {
-                          setState(() {
-                            _registros.insert(0, nuevoRegistro);
-                          });
-                        },
-                      );
-                    },
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text(
-                      'Nuevo registro',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              // BUSCADOR ADAPTATIVO
-              TextField(
-                onChanged: (value) => setState(() => _busqueda = value),
-                style: TextStyle(color: textColor, fontSize: 13),
-                decoration: InputDecoration(
-                  hintText: 'Buscar por OP, operario, proceso o nota...',
-                  hintStyle: TextStyle(color: subTextColor, fontSize: 13),
-                  prefixIcon: Icon(Icons.search, color: subTextColor),
-                  suffixIcon: _busqueda.isNotEmpty
-                      ? IconButton(
-                          icon: Icon(
-                            Icons.close_rounded,
-                            size: 18,
-                            color: subTextColor,
-                          ),
-                          onPressed: () => setState(() => _busqueda = ''),
-                        )
-                      : null,
-                  filled: true,
-                  fillColor: searchBgColor,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(vertical: 0),
                 ),
-              ),
-              const SizedBox(height: 16),
-              // LISTA DE TARJETAS
-              Expanded(
-                child: _registrosFiltrados.isEmpty
-                    ? _sinResultados(subTextColor, doradoColor)
-                    : ListView.builder(
-                        itemCount: _registrosFiltrados.length,
-                        itemBuilder: (context, index) {
-                          final item = _registrosFiltrados[index];
-                          return _buildRegistroCard(
-                            cardColor: cardColor,
-                            textColor: textColor,
-                            subTextColor: subTextColor,
-                            doradoColor: doradoColor,
-                            circleBackgroundColor: circleBackgroundColor,
-                            item: item,
-                            isDarkMode: isDarkMode,
-                            onEstadoChanged: (nuevoEstado) {
-                              setState(() {
-                                item.estado = nuevoEstado;
-                              });
-                            },
-                            onEditPressed: () {
-                              _mostrarModalEditar(
-                                context,
-                                item,
-                                isDarkMode,
-                                doradoColor,
-                                (datosActualizados) {
-                                  setState(() {
-                                    _registros[_registros.indexOf(item)] =
-                                        datosActualizados;
-                                  });
-                                },
-                              );
-                            },
-                            onDeletePressed: () {
-                              _confirmarEliminar(
-                                context,
-                                item,
-                                isDarkMode,
-                                textColor,
-                                subTextColor,
-                              );
-                            },
-                          );
-                        },
-                      ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ============================================================
-  // TARJETA DE REGISTRO DIARIO MÓVIL
-  // ============================================================
-  Widget _buildRegistroCard({
-    required Color cardColor,
-    required Color textColor,
-    required Color subTextColor,
-    required Color doradoColor,
-    required Color circleBackgroundColor,
-    required RegistroDiario item,
-    required bool isDarkMode,
-    required ValueChanged<String> onEstadoChanged,
-    required VoidCallback onEditPressed,
-    required VoidCallback onDeletePressed,
-  }) {
-    final bool completado = item.estado == 'COMPLETADO';
-    final Color estadoColor = completado
-        ? kSuccessColor
-        : (item.estado == 'EN PROCESO' ? Colors.orange : kRedColor);
-    final String fechaFormateada =
-        "${item.fecha.day.toString().padLeft(2, '0')}/${item.fecha.month.toString().padLeft(2, '0')}/${item.fecha.year}";
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: cardColor,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isDarkMode ? kDarkBorder : kLightBorder,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        children: [
-          // Fila 1: Badge ID + Badge Estado
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: doradoColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  item.id,
-                  style: TextStyle(
-                    color: doradoColor,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 11,
-                    fontFamily: 'monospace',
-                  ),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: estadoColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  item.estado,
-                  style: TextStyle(
-                    color: estadoColor,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 10,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          // Fila 2: Ícono circular + OP + Operario
-          Row(
-            children: [
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: circleBackgroundColor,
-                ),
-                child: Icon(
-                  Icons.assignment_turned_in_outlined,
-                  color: doradoColor,
-                  size: 24,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.ordenProduccionId,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                        color: textColor,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Operario: ${item.operarioNombre}',
-                      style: TextStyle(fontSize: 12, color: subTextColor),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          // Fila 3: Información detallada
-          _buildInfoRow(
-            Icons.precision_manufacturing_outlined,
-            'Proceso: ${item.procesoNombre}',
-            subTextColor,
-            doradoColor,
-          ),
-          const SizedBox(height: 6),
-          _buildInfoRow(
-            Icons.numbers_outlined,
-            'Cantidad procesada: ${item.cantidadUnidades} unidades',
-            subTextColor,
-            doradoColor,
-            textColorCustom: isDarkMode ? const Color(0xFF64B5F6) : kBlueColor,
-          ),
-          const SizedBox(height: 6),
-          _buildInfoRow(
-            Icons.calendar_today_outlined,
-            'Fecha: $fechaFormateada',
-            subTextColor,
-            doradoColor,
-          ),
-          if (item.observaciones.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            _buildInfoRow(
-              Icons.note_alt_outlined,
-              'Obs: ${item.observaciones}',
-              subTextColor,
-              doradoColor,
-            ),
-          ],
-          const SizedBox(height: 14),
-          Divider(
-            height: 1,
-            color: isDarkMode ? kDarkBorder : kLightBorder,
-          ),
-          const SizedBox(height: 10),
-          // Fila 4: Acciones inferiores (Dropdown estado + Botones Editar/Eliminar)
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              PopupMenuButton<String>(
-                onSelected: onEstadoChanged,
-                color: isDarkMode ? kDarkCard : Colors.white,
-                itemBuilder: (context) => [
-                  const PopupMenuItem(
-                    value: 'COMPLETADO',
-                    child: Row(
-                      children: [
-                        Icon(Icons.check_circle_outline, color: kSuccessColor, size: 16),
-                        SizedBox(width: 8),
-                        Text('Completado', style: TextStyle(color: kSuccessColor, fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                  ),
-                  const PopupMenuItem(
-                    value: 'EN PROCESO',
-                    child: Row(
-                      children: [
-                        Icon(Icons.hourglass_bottom, color: Colors.orange, size: 16),
-                        SizedBox(width: 8),
-                        Text('En Proceso', style: TextStyle(color: Colors.orange, fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                  ),
-                  const PopupMenuItem(
-                    value: 'CANCELADO',
-                    child: Row(
-                      children: [
-                        Icon(Icons.cancel_outlined, color: kRedColor, size: 16),
-                        SizedBox(width: 8),
-                        Text('Cancelado', style: TextStyle(color: kRedColor, fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                  ),
-                ],
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: estadoColor.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: estadoColor.withValues(alpha: 0.3),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        item.estado.toLowerCase(),
-                        style: TextStyle(
-                          color: estadoColor,
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Icon(
-                        Icons.keyboard_arrow_down,
-                        size: 16,
-                        color: estadoColor,
+                      const EsEtiquetaCampo('Defectuosas *'),
+                      TextField(
+                        controller: cDefectuosas,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
+                        style: EsTexto.cuerpoFuerte(t.fg).copyWith(fontSize: 15),
+                        onChanged: (_) => refrescar(() {
+                          if (intento) error = validar();
+                        }),
+                        decoration: esDecoracionCampo(ctx, hint: '0', icono: Icons.report_problem_outlined),
                       ),
                     ],
                   ),
                 ),
-              ),
-              Row(
-                children: [
-                  _HoverActionButton(
-                    icon: Icons.edit_outlined,
-                    doradoColor: doradoColor,
-                    onTap: onEditPressed,
-                  ),
-                  const SizedBox(width: 8),
-                  _HoverActionButton(
-                    icon: Icons.delete_outline_rounded,
-                    doradoColor: Colors.redAccent,
-                    onTap: onDeletePressed,
-                  ),
-                ],
+              ],
+            ),
+            if (tarea != null) ...[
+              const SizedBox(height: 8),
+              Text('Quedan $disponible unidad(es) por reportar en esta tarea.',
+                  style: EsTexto.pequeno(t.subtle)),
+            ],
+            if (n(cDefectuosas) > 0) ...[
+              const SizedBox(height: 16),
+              const EsEtiquetaCampo('Motivo del defecto'),
+              TextField(
+                controller: cMotivo,
+                maxLength: 200,
+                textCapitalization: TextCapitalization.sentences,
+                style: EsTexto.cuerpo(t.fg),
+                decoration: esDecoracionCampo(ctx,
+                    hint: 'Ej. le faltaron 2 mm', icono: Icons.notes_rounded),
               ),
             ],
-          ),
-        ],
+            if (error != null) ...[
+              const SizedBox(height: 12),
+              EsAviso(texto: error!, color: EsColor.danger, icono: Icons.error_outline_rounded),
+            ],
+            const SizedBox(height: 10),
+            Text('Las terminadas y las defectuosas pueden ser 0, pero no las dos.',
+                style: EsTexto.pequeno(t.subtle)),
+          ],
+        );
+      },
+      pie: (ctx, refrescar) => EsBotonPrincipal(
+        texto: corregir == null ? 'Guardar reporte' : 'Guardar corrección',
+        icono: Icons.save_outlined,
+        onPressed: () {
+          intento = true;
+          final e = validar();
+          if (e != null) {
+            refrescar(() => error = e);
+            return;
+          }
+          try {
+            final motivo = cMotivo.text;
+            if (corregir == null) {
+              final r = _datos.registrarAvance(tarea!, n(cTerminadas), n(cDefectuosas), motivo: motivo);
+              Navigator.pop(ctx);
+              avisar(context, 'Avance de ${r.empleado} guardado (${r.id}).');
+            } else {
+              _datos.corregirRegistro(corregir, n(cTerminadas), n(cDefectuosas), motivo: motivo);
+              Navigator.pop(ctx);
+              avisar(context, 'Registro ${corregir.id} corregido.');
+            }
+          } on ErrorTaller catch (ex) {
+            refrescar(() => error = ex.mensaje);
+          }
+        },
       ),
     );
   }
+}
 
-  Widget _buildInfoRow(
-    IconData icon,
-    String text,
-    Color subTextColor,
-    Color doradoColor, {
-    Color? textColorCustom,
-  }) {
-    return Row(
+/// Resumen de una tarea (en la lista desplegable y al corregir).
+class _ResumenTarea extends StatelessWidget {
+  const _ResumenTarea({required this.a, this.compacto = false});
+
+  final Asignacion a;
+  final bool compacto;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = EsTema.of(context);
+    final contenido = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 16, color: doradoColor),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            text.isEmpty ? 'N/A' : text,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              color: textColorCustom ?? subTextColor,
+        Row(
+          children: [
+            Expanded(
+              child: Text(a.empleado.nombre,
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: EsTexto.cuerpoFuerte(t.fg)),
             ),
-          ),
+            Text('${a.cantidadPendiente} pend.', style: EsTexto.pill(EsColor.warning)),
+          ],
         ),
+        const SizedBox(height: 2),
+        Text('${a.idProduccion} · ${a.paso.nombre}',
+            maxLines: 1, overflow: TextOverflow.ellipsis, style: EsTexto.pequeno(t.subtle)),
+        Text('${a.linea.prenda} ${a.linea.talla} · ${a.pieza} · ${a.maquina.nombre}',
+            maxLines: 1, overflow: TextOverflow.ellipsis, style: EsTexto.pequeno(t.subtle)),
       ],
     );
+    if (compacto) return contenido;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: t.inputBg,
+        borderRadius: BorderRadius.circular(EsMedida.radioInput),
+        border: Border.all(color: t.border),
+      ),
+      child: contenido,
+    );
   }
+}
 
-  Widget _sinResultados(Color subTextColor, Color doradoColor) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+/// Tarjeta de un registro en la lista.
+class _TarjetaRegistro extends StatelessWidget {
+  const _TarjetaRegistro({required this.r, required this.onTap});
+
+  final RegistroDiario r;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = EsTema.of(context);
+    final partes = r.empleado.split(' ');
+    final iniciales = (partes.first[0] + (partes.length > 1 ? partes[1][0] : '')).toUpperCase();
+    final h = r.fecha.hour % 12 == 0 ? 12 : r.fecha.hour % 12;
+    final hora = '$h:${r.fecha.minute.toString().padLeft(2, '0')} ${r.fecha.hour < 12 ? 'a. m.' : 'p. m.'}';
+
+    return EsTarjeta(
+      onTap: onTap,
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 60,
-            height: 60,
-            decoration: BoxDecoration(
-              color: doradoColor.withValues(alpha: 0.1),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              Icons.fact_check_outlined,
-              size: 30,
-              color: doradoColor,
-            ),
+          CircleAvatar(
+            radius: 19,
+            backgroundColor: EsColor.gold.withValues(alpha: 0.16),
+            child: Text(iniciales,
+                style: GoogleFonts.montserrat(
+                    fontSize: 12, fontWeight: FontWeight.w800, color: t.goldTexto)),
           ),
-          const SizedBox(height: 12),
-          Text(
-            'No se encontraron registros diarios',
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.bold,
-              color: subTextColor,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(r.empleado,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: EsTexto.cuerpoFuerte(t.fg)),
+                    ),
+                    Text(hora, style: EsTexto.pequeno(t.subtle)),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(r.paso,
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: EsTexto.pequeno(t.fg)),
+                Text('${r.prenda} ${r.talla} · ${r.idProduccion}',
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: EsTexto.pequeno(t.subtle)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    EsPill('${r.cantidad} terminadas', color: EsColor.success, icono: Icons.check_rounded),
+                    if (r.cantidadDefectuosa > 0)
+                      EsPill('${r.cantidadDefectuosa} defectuosas',
+                          color: EsColor.danger, icono: Icons.close_rounded),
+                  ],
+                ),
+              ],
             ),
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildLabelModal(String text) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4.0),
-      child: Text(
-        text,
-        style: const TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.bold,
-          color: Colors.grey,
-        ),
-      ),
-    );
-  }
-
-  InputDecoration _inputDecorationModal(
-    String hint,
-    Color bg,
-    Color focusBorderColor,
-  ) {
-    return InputDecoration(
-      hintText: hint,
-      hintStyle: const TextStyle(color: Colors.grey, fontSize: 13),
-      filled: true,
-      fillColor: bg,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: BorderSide.none,
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: BorderSide(color: focusBorderColor, width: 1.5),
-      ),
-    );
-  }
-
-  // ============================================================
-  // MODAL AGREGAR REGISTRO DIARIO
-  // ============================================================
-  void _mostrarModalAgregar(
-    BuildContext context,
-    bool isDarkMode,
-    Color doradoColor,
-    ValueChanged<RegistroDiario> onAgregar,
-  ) {
-    final ordenIdController = TextEditingController();
-    final operarioController = TextEditingController();
-    final procesoController = TextEditingController();
-    final cantidadController = TextEditingController();
-    final observacionesController = TextEditingController();
-    DateTime fechaSeleccionada = DateTime.now();
-    String estadoSeleccionado = 'COMPLETADO';
-
-    final dialogBg = isDarkMode ? kDarkCard : Colors.white;
-    final textColor = isDarkMode ? Colors.white : Colors.black87;
-    final inputBg = isDarkMode ? kDarkInput : kLightInput;
-
-    showDialog(
-      context: context,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setStateModal) {
-            return AlertDialog(
-              backgroundColor: dialogBg,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-              title: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Nuevo Registro Diario',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: textColor,
-                    ),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.close, size: 20, color: textColor),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-              content: SizedBox(
-                width: 400,
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _buildLabelModal('ORDEN DE PRODUCCIÓN (OP) *'),
-                      TextField(
-                        controller: ordenIdController,
-                        style: TextStyle(color: textColor, fontSize: 14),
-                        decoration: _inputDecorationModal(
-                          'Ej: OP-2026-01',
-                          inputBg,
-                          doradoColor,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildLabelModal('OPERARIO / EMPLEADO *'),
-                      TextField(
-                        controller: operarioController,
-                        style: TextStyle(color: textColor, fontSize: 14),
-                        decoration: _inputDecorationModal(
-                          'Ej: María Rodríguez',
-                          inputBg,
-                          doradoColor,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildLabelModal('PROCESO *'),
-                      TextField(
-                        controller: procesoController,
-                        style: TextStyle(color: textColor, fontSize: 14),
-                        decoration: _inputDecorationModal(
-                          'Ej: Ensamble de Mangas',
-                          inputBg,
-                          doradoColor,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildLabelModal('CANTIDAD PROCESADA *'),
-                      TextField(
-                        controller: cantidadController,
-                        keyboardType: TextInputType.number,
-                        style: TextStyle(color: textColor, fontSize: 14),
-                        decoration: _inputDecorationModal(
-                          'Ej: 150',
-                          inputBg,
-                          doradoColor,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildLabelModal('OBSERVACIONES'),
-                      TextField(
-                        controller: observacionesController,
-                        maxLines: 2,
-                        style: TextStyle(color: textColor, fontSize: 14),
-                        decoration: _inputDecorationModal(
-                          'Notas adicionales...',
-                          inputBg,
-                          doradoColor,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildLabelModal('ESTADO *'),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        decoration: BoxDecoration(
-                          color: inputBg,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: doradoColor, width: 1.5),
-                        ),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<String>(
-                            value: estadoSeleccionado,
-                            isExpanded: true,
-                            dropdownColor: dialogBg,
-                            style: TextStyle(color: textColor, fontSize: 13),
-                            items: const [
-                              DropdownMenuItem(
-                                value: 'COMPLETADO',
-                                child: Text('Completado'),
-                              ),
-                              DropdownMenuItem(
-                                value: 'EN PROCESO',
-                                child: Text('En Proceso'),
-                              ),
-                              DropdownMenuItem(
-                                value: 'CANCELADO',
-                                child: Text('Cancelado'),
-                              ),
-                            ],
-                            onChanged: (val) =>
-                                setStateModal(() => estadoSeleccionado = val!),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              actions: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          backgroundColor: isDarkMode ? const Color(0xFF2A2A2A) : const Color(0xFFEFEFEF),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          side: BorderSide.none,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        onPressed: () => Navigator.pop(context),
-                        child: Text(
-                          'Cancelar',
-                          style: TextStyle(
-                            color: textColor,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: doradoColor,
-                          foregroundColor: Colors.black,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        onPressed: () {
-                          if (ordenIdController.text.isEmpty ||
-                              operarioController.text.isEmpty ||
-                              procesoController.text.isEmpty ||
-                              cantidadController.text.isEmpty) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Completa los campos obligatorios (*)',
-                                ),
-                              ),
-                            );
-                            return;
-                          }
-                          final nuevo = RegistroDiario(
-                            id: 'REG-00${_registros.length + 1}',
-                            ordenProduccionId: ordenIdController.text,
-                            operarioNombre: operarioController.text,
-                            procesoNombre: procesoController.text,
-                            cantidadUnidades:
-                                int.tryParse(cantidadController.text) ?? 0,
-                            fecha: fechaSeleccionada,
-                            observaciones: observacionesController.text,
-                            estado: estadoSeleccionado,
-                          );
-                          onAgregar(nuevo);
-                          Navigator.pop(context);
-                        },
-                        child: const Text(
-                          'Guardar',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
-
-  // ============================================================
-  // MODAL EDITAR REGISTRO DIARIO
-  // ============================================================
-  void _mostrarModalEditar(
-    BuildContext context,
-    RegistroDiario itemActual,
-    bool isDarkMode,
-    Color doradoColor,
-    ValueChanged<RegistroDiario> onGuardar,
-  ) {
-    final ordenIdController =
-        TextEditingController(text: itemActual.ordenProduccionId);
-    final operarioController =
-        TextEditingController(text: itemActual.operarioNombre);
-    final procesoController =
-        TextEditingController(text: itemActual.procesoNombre);
-    final cantidadController =
-        TextEditingController(text: itemActual.cantidadUnidades.toString());
-    final observacionesController =
-        TextEditingController(text: itemActual.observaciones);
-    String estadoSeleccionado = itemActual.estado;
-
-    final dialogBg = isDarkMode ? kDarkCard : Colors.white;
-    final textColor = isDarkMode ? Colors.white : Colors.black87;
-    final inputBg = isDarkMode ? kDarkInput : kLightInput;
-
-    showDialog(
-      context: context,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setStateModal) {
-            return AlertDialog(
-              backgroundColor: dialogBg,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-              title: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Editar Registro ${itemActual.id}',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: textColor,
-                    ),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.close, size: 20, color: textColor),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-              content: SizedBox(
-                width: 400,
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _buildLabelModal('ORDEN DE PRODUCCIÓN (OP) *'),
-                      TextField(
-                        controller: ordenIdController,
-                        style: TextStyle(color: textColor, fontSize: 14),
-                        decoration: _inputDecorationModal(
-                          'Ej: OP-2026-01',
-                          inputBg,
-                          doradoColor,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildLabelModal('OPERARIO / EMPLEADO *'),
-                      TextField(
-                        controller: operarioController,
-                        style: TextStyle(color: textColor, fontSize: 14),
-                        decoration: _inputDecorationModal(
-                          'Ej: María Rodríguez',
-                          inputBg,
-                          doradoColor,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildLabelModal('PROCESO *'),
-                      TextField(
-                        controller: procesoController,
-                        style: TextStyle(color: textColor, fontSize: 14),
-                        decoration: _inputDecorationModal(
-                          'Ej: Ensamble de Mangas',
-                          inputBg,
-                          doradoColor,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildLabelModal('CANTIDAD PROCESADA *'),
-                      TextField(
-                        controller: cantidadController,
-                        keyboardType: TextInputType.number,
-                        style: TextStyle(color: textColor, fontSize: 14),
-                        decoration: _inputDecorationModal(
-                          'Ej: 150',
-                          inputBg,
-                          doradoColor,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildLabelModal('OBSERVACIONES'),
-                      TextField(
-                        controller: observacionesController,
-                        maxLines: 2,
-                        style: TextStyle(color: textColor, fontSize: 14),
-                        decoration: _inputDecorationModal(
-                          'Notas adicionales...',
-                          inputBg,
-                          doradoColor,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildLabelModal('ESTADO *'),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        decoration: BoxDecoration(
-                          color: inputBg,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: doradoColor, width: 1.5),
-                        ),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<String>(
-                            value: estadoSeleccionado,
-                            isExpanded: true,
-                            dropdownColor: dialogBg,
-                            style: TextStyle(color: textColor, fontSize: 13),
-                            items: const [
-                              DropdownMenuItem(
-                                value: 'COMPLETADO',
-                                child: Text('Completado'),
-                              ),
-                              DropdownMenuItem(
-                                value: 'EN PROCESO',
-                                child: Text('En Proceso'),
-                              ),
-                              DropdownMenuItem(
-                                value: 'CANCELADO',
-                                child: Text('Cancelado'),
-                              ),
-                            ],
-                            onChanged: (val) =>
-                                setStateModal(() => estadoSeleccionado = val!),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              actions: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          backgroundColor: isDarkMode ? const Color(0xFF2A2A2A) : const Color(0xFFEFEFEF),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          side: BorderSide.none,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        onPressed: () => Navigator.pop(context),
-                        child: Text(
-                          'Cancelar',
-                          style: TextStyle(
-                            color: textColor,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: doradoColor,
-                          foregroundColor: Colors.black,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        onPressed: () {
-                          if (ordenIdController.text.isEmpty ||
-                              operarioController.text.isEmpty ||
-                              procesoController.text.isEmpty ||
-                              cantidadController.text.isEmpty) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Completa los campos obligatorios (*)',
-                                ),
-                              ),
-                            );
-                            return;
-                          }
-                          final editado = RegistroDiario(
-                            id: itemActual.id,
-                            ordenProduccionId: ordenIdController.text,
-                            operarioNombre: operarioController.text,
-                            procesoNombre: procesoController.text,
-                            cantidadUnidades:
-                                int.tryParse(cantidadController.text) ?? 0,
-                            fecha: itemActual.fecha,
-                            observaciones: observacionesController.text,
-                            estado: estadoSeleccionado,
-                          );
-                          onGuardar(editado);
-                          Navigator.pop(context);
-                        },
-                        child: const Text(
-                          'Guardar',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
-
-  // ============================================================
-  // DIÁLOGO DE CONFIRMACIÓN ELIMINAR
-  // ============================================================
-  void _confirmarEliminar(
-    BuildContext context,
-    RegistroDiario item,
-    bool isDarkMode,
-    Color textColor,
-    Color subTextColor,
-  ) {
-    final dialogBg = isDarkMode ? kDarkCard : Colors.white;
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: dialogBg,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          contentPadding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-          content: SizedBox(
-            width: 380,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 64,
-                  height: 64,
-                  decoration: BoxDecoration(
-                    color: kRedColor.withValues(alpha: 0.1),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.error_outline_rounded, color: kRedColor, size: 32),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  '¿Eliminar registro?',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textColor),
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: kRedColor.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: kRedColor.withValues(alpha: 0.2),
-                    ),
-                  ),
-                  child: Text(
-                    'Esta acción eliminará el registro diario ${item.id} de la OP "${item.ordenProduccionId}" de forma permanente.',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: kRedColor,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 24),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          backgroundColor: isDarkMode ? const Color(0xFF2A2A2A) : const Color(0xFFEFEFEF),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          side: BorderSide.none,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        onPressed: () => Navigator.pop(context),
-                        child: Text(
-                          'Cancelar',
-                          style: TextStyle(
-                            color: textColor,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: kRedColor,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        onPressed: () {
-                          setState(() {
-                            _registros.removeWhere((element) => element.id == item.id);
-                          });
-                          Navigator.pop(context);
-                        },
-                        child: const Text(
-                          'Sí, eliminar',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
     );
   }
 }

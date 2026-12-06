@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Necesario en la APK: fuentes (Montserrat) y, luego, el backend -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="Eslabón"
         android:name="${applicationName}"
